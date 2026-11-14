@@ -6,26 +6,21 @@ from typing import (
     TYPE_CHECKING,
     Any,
     Generic,
-    Literal,
     NamedTuple,
-    TypeAlias,
     TypeVar,
     cast,
 )
 
 from prolif.plotting.utils import separated_interaction_colors
+from prolif.plugins import Registry
 from prolif.residue import ResidueId
+from prolif.typeshed import Component
 
 if TYPE_CHECKING:
     from prolif.molecule import Molecule
     from prolif.residue import Residue
 
-Component: TypeAlias = Literal["ligand", "protein", "water"]
-
 _RING_SYSTEMS = ("PiStacking", "EdgeToFace", "FaceToFace")
-COMPLEX3D_BACKENDS: dict[
-    str | type["Complex3DBaseBackendSettings"], "Complex3DBackendSpec"
-] = {}
 
 
 class Complex3DBackendSpec(NamedTuple):
@@ -34,13 +29,60 @@ class Complex3DBackendSpec(NamedTuple):
     settings: type["Complex3DBaseBackendSettings"]
 
 
+COMPLEX3D_BACKENDS: Registry[Complex3DBackendSpec] = Registry(
+    "prolif.plotting.complex3d.backends",
+    modules=(
+        "prolif.plotting.complex3d.py3dmol_backend",
+        "prolif.plotting.complex3d.pymol_backend",
+    ),
+)
+
+
 def get_backend(backend: "str | Complex3DBaseBackendSettings") -> Complex3DBackendSpec:
-    """Returns the :class:`Complex3DBackendSpec` matching with ``backend``."""
-    query = backend if isinstance(backend, str) else type(backend)
+    """Returns the :class:`Complex3DBackendSpec` matching with ``backend``.
+
+    A settings instance matches its own class, or the nearest registered class
+    among its parents (MRO order) — subclassing the settings of an existing
+    backend to tweak its defaults doesn't require re-registering it.
+    """
+    if isinstance(backend, str):
+        query: str | type = backend
+        reason = f"Unknown backend {backend!r}"
+    else:
+        query = type(backend)
+        reason = (
+            f"No backend matches the settings class {type(backend).__name__!r} "
+            "or any of its parent classes"
+        )
     spec = COMPLEX3D_BACKENDS.get(query)
     if spec is None:
-        raise ValueError(f"Unknown backend {backend!r}")
+        known = ", ".join(sorted(COMPLEX3D_BACKENDS.names()))
+        raise ValueError(f"{reason}. Known backends: {known}")
     return spec
+
+
+def available_backends(*, grid: bool = False) -> list[str]:
+    """Lists the names of the known backends.
+
+    Parameters
+    ----------
+    grid : bool = False
+        Only keep backends that support grid plots (``compare``). Backends that
+        fail to import (e.g. missing optional dependency) are excluded.
+    """
+    names = sorted(COMPLEX3D_BACKENDS.names())
+    if not grid:
+        return names
+    grid_backends = []
+    for name in names:
+        try:
+            spec = COMPLEX3D_BACKENDS.get(name)
+        except ImportError:
+            # optional dependency not installed
+            continue
+        if spec is not None and issubclass(spec.backend, Complex3DGridBackend):
+            grid_backends.append(name)
+    return grid_backends
 
 
 StyleT = TypeVar("StyleT")
@@ -109,7 +151,6 @@ class Complex3DBaseBackendSettings(Generic[StyleT]):
             "XBAcceptor": 1,
         }
     )
-    ring_systems: set[str] = field(default_factory=lambda: {*_RING_SYSTEMS})
     ligand_ring_interactions: set[str] = field(
         default_factory=lambda: {*_RING_SYSTEMS, "PiCation"}
     )
@@ -172,9 +213,11 @@ class Complex3DBackend(
         """
         if settings is not None:
             name = backend or cls.__name__.lower().replace("backend", "")
-            spec = Complex3DBackendSpec(name=name, backend=cls, settings=settings)
-            COMPLEX3D_BACKENDS[name] = spec
-            COMPLEX3D_BACKENDS[settings] = spec
+            COMPLEX3D_BACKENDS.register(
+                Complex3DBackendSpec(name=name, backend=cls, settings=settings),
+                name=name,
+                keys=(settings,),
+            )
         return super().__init_subclass__()
 
     def __init__(self, settings: BackendSettingsT) -> None:

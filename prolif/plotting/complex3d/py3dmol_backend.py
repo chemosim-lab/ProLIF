@@ -1,12 +1,16 @@
-""" """
-
 from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, cast
 
-import py3Dmol
+try:
+    import py3Dmol
+except ImportError as e:
+    raise ImportError(
+        "The 'py3dmol' backend requires py3Dmol: "
+        "install it with `pip install 'prolif[py3dmol]'`",
+    ) from e
 from IPython.display import display_javascript
 from rdkit import Chem
 from rdkit.Geometry import Point3D

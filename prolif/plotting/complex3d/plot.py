@@ -26,10 +26,10 @@ from typing import (
 
 from prolif.exceptions import RunRequiredError
 from prolif.plotting.complex3d.base import (
-    COMPLEX3D_BACKENDS,
     Complex3DBackend,
     Complex3DBaseBackendSettings,
     Complex3DGridBackend,
+    available_backends,
     get_backend,
 )
 from prolif.plotting.complex3d.py3dmol_backend import Py3DmolBackend, Py3DmolSettings
@@ -60,7 +60,7 @@ Complex3DBackendSettings: TypeAlias = (
 
 
 class Complex3D(Generic[BackendSettingsT, InterfaceT]):
-    """Creates a py3Dmol plot of interactions.
+    """Creates a 3D plot of interactions.
 
     Parameters
     ----------
@@ -149,7 +149,7 @@ class Complex3D(Generic[BackendSettingsT, InterfaceT]):
         frame: int,
         backend_settings: "Complex3DBackendSettings" = "py3dmol",
     ) -> Self:
-        """Creates a py3Dmol plot of interactions.
+        """Creates a 3D plot of interactions.
 
         Parameters
         ----------
@@ -211,7 +211,7 @@ class Complex3D(Generic[BackendSettingsT, InterfaceT]):
             molecules used for visualization, which can help avoid unkekulization
             issues when using the coordinates of the molecule directly.
 
-        .. versionchanged:: X.Y.Z
+        .. versionchanged:: 3.0.0
             Removed ``sanitize`` parameter as unrequired following the backend changes.
 
         """
@@ -240,7 +240,7 @@ class Complex3D(Generic[BackendSettingsT, InterfaceT]):
 
         Parameters
         ----------
-        *other: Complex3D
+        *others: Complex3D
             Other ``Complex3D`` object(s) to compare to.
         display_all : bool = False
             Display all occurences for a given pair of residues and interaction, or only
@@ -261,15 +261,7 @@ class Complex3D(Generic[BackendSettingsT, InterfaceT]):
             hidden. Added support for waters involved in WaterBridge interactions.
 
         """
-        supported = ", ".join(
-            sorted(
-                {
-                    spec.name
-                    for spec in COMPLEX3D_BACKENDS.values()
-                    if issubclass(spec.backend, Complex3DGridBackend)
-                }
-            )
-        )
+        supported = ", ".join(available_backends(grid=True))
         if not isinstance(self.backend, Complex3DGridBackend):
             raise TypeError(
                 "The backend for this complex does not support grid plots, please use "

@@ -1382,7 +1382,7 @@ class Fingerprint:
         remove_hydrogens: "bool | Component" = True,
         backend_settings: "Complex3DBackendSettings" = "py3dmol",
     ) -> "Complex3D":
-        """Generate and display the complex in 3D with py3Dmol from a fingerprint object
+        """Generate and display the complex in 3D from a fingerprint object
         that has been used to run an analysis.
 
         Parameters
@@ -1396,8 +1396,6 @@ class Fingerprint:
         frame : int
             The frame number chosen to select which interactions are going to be
             displayed.
-        size: tuple[int, int] = (650, 600)
-            The size of the py3Dmol widget view.
         display_all : bool
             Display all occurences for a given pair of residues and interaction, or only
             the shortest one. Not relevant if ``count=False`` in the ``Fingerprint``

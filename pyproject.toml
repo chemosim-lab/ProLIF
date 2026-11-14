@@ -46,7 +46,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-plots = ["py3Dmol", "matplotlib>=3.5"]
+plots = ["matplotlib>=3.5", "prolif[py3dmol]"]
+py3dmol = ["py3Dmol"]
 tutorials = [
     "rdkit>=2022.09.5",
     "matplotlib>=3.7",
@@ -54,6 +55,12 @@ tutorials = [
     "pyvis",
     "prolif[plots]",
 ]
+
+# One group per extension interface; entry point names are the backend names.
+# The `pymol` backend has no Python dependency (stdlib xmlrpc) and thus no extra.
+[project.entry-points."prolif.plotting.complex3d.backends"]
+py3dmol = "prolif.plotting.complex3d.py3dmol_backend:Py3DmolBackend"
+pymol = "prolif.plotting.complex3d.pymol_backend:PyMOLBackend"
 
 [dependency-groups]
 tests = [

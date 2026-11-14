@@ -10,8 +10,8 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
-from tempfile import mktemp
-from time import sleep
+from tempfile import TemporaryDirectory
+from time import monotonic, sleep
 from typing import TYPE_CHECKING, Any, Protocol, cast
 from xmlrpc.client import ServerProxy
 
@@ -31,7 +31,12 @@ if TYPE_CHECKING:
 class PyMOLRPCServer(Protocol):
     def ping(self) -> None: ...
     def do(self, command: str) -> None: ...
-    def __close(self) -> None: ...
+    def __exit__(self, *args: object) -> None: ...
+
+
+#: Extra time in seconds granted to PyMOL to write the PNG file on top of the
+#: ``screenshot_timeout`` used for the sync command.
+_PNG_WRITE_PADDING = 2.0
 
 
 @dataclass
@@ -47,8 +52,10 @@ class PyMOLSettings(Complex3DBaseGridBackendSettings[dict[str, list[str]]]):
         send commands to a running PyMOL instance. This can be used to write a PyMOL
         script instead of sending commands to a running PyMOL instance.
     screenshot_timeout: float = 2.0
-        Timeout in seconds to wait for the PNG screenshot to be written. Note that this
-        freezes PyMOL until the screenshot is written.
+        Timeout in seconds passed to PyMOL's ``sync`` command to process the
+        pending commands, and reused (plus a small padding) as the maximum time
+        to wait for the PNG screenshot to be written. Note that this freezes
+        PyMOL until the screenshot is written.
     """
     )
     ligand_style: dict[str, list[str]] = field(
@@ -94,7 +101,8 @@ def get_rpc_server(port: int = 9123) -> PyMOLRPCServer:
             "Could not connect to PyMOL RPC server. "
             "Make sure you run PyMOL with the `-R` flag."
         ) from None
-    atexit.register(proxy.__close)
+    # close the transport on interpreter exit
+    atexit.register(proxy.__exit__, None, None, None)
     return proxy
 
 
@@ -112,8 +120,8 @@ class PyMOLScreenshot:
     timeout: float
 
     def save_png(self, path: Path, **kwargs: Any) -> None:
-        # wait for all commands to be done
-        self.callback("cmd.sync(timeout=3)")
+        # wait for all pending commands to be processed
+        self.callback(f"cmd.sync(timeout={self.timeout})")
 
         # build command
         if kwargs:
@@ -123,8 +131,20 @@ class PyMOLScreenshot:
             params = ""
         self.callback(f"png {path}{params}")
 
-        # wait for end chunk of PNG to be written
+        if not self.is_interactive:
+            # commands are written elsewhere (e.g. to a script): the file can't
+            # be written yet, so there's nothing to wait for
+            return
+
+        # wait for the end chunk of the PNG to be written
+        deadline = monotonic() + self.timeout + _PNG_WRITE_PADDING
         while not self._is_png_written(path):
+            if monotonic() >= deadline:
+                raise TimeoutError(
+                    f"Timed out after {self.timeout + _PNG_WRITE_PADDING:g}s "
+                    f"waiting for PyMOL to write {path}. If PyMOL is busy, "
+                    "increase `screenshot_timeout`.",
+                )
             sleep(0.1)
 
     def _repr_png_(self) -> bytes | None:
@@ -132,14 +152,11 @@ class PyMOLScreenshot:
             # only generate PNG if using RPC server
             return None
 
-        # write to temp PNG file
-        png_path = Path(mktemp(suffix=".png"))
-        self.save_png(png_path)
-
-        # read data and delete temp file
-        data = png_path.read_bytes()
-        png_path.unlink(missing_ok=True)
-        return data
+        # write to a temporary PNG file
+        with TemporaryDirectory() as tmpdir:
+            png_path = Path(tmpdir) / "prolif.png"
+            self.save_png(png_path)
+            return png_path.read_bytes()
 
     @classmethod
     def _is_png_written(cls, png_path: Path) -> bool:
