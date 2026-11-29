@@ -57,6 +57,10 @@ def test_interaction_data_iteration(ifp: IFP) -> None:
         ((ResidueId.from_string("LIG1.G"), ResidueId.from_string("VAL201.A")), True),
         ("VAL201.A", True),
         (ResidueId.from_string("VAL201.A"), True),
+        (("LIG1.G", "ALA999.A"), False),
+        ((ResidueId.from_string("LIG1.G"), ResidueId.from_string("ALA999.A")), False),
+        ("ALA999.A", False),
+        (ResidueId.from_string("ALA999.A"), False),
         (0, False),
     ],
 )

@@ -95,10 +95,10 @@ class IFP(UserDict[tuple[ResidueId, ResidueId], "IFPData"]):
 
     def __contains__(self, key: Any) -> bool:
         try:
-            self[key]
-            return True
+            res = self[key]
         except KeyError:
             return False
+        return bool(res) if isinstance(res, IFP) else True
 
     def interactions(self) -> Iterator[InteractionData]:
         """Yields all interactions data as an :class:`InteractionData` namedtuple.
