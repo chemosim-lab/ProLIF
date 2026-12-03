@@ -46,7 +46,7 @@ if TYPE_CHECKING:
     from prolif.molecule import Molecule
     from prolif.plotting.complex3d.py3dmol_backend import Py3DmolSettings
     from prolif.plotting.complex3d.pymol_backend import PyMOLScreenshot, PyMOLSettings
-    from prolif.typeshed import Component
+    from prolif.typeshed import Component, InteractionMetadata
 
 BackendSettingsT = TypeVar("BackendSettingsT", bound=Complex3DBaseBackendSettings)
 InterfaceT = TypeVar("InterfaceT")
@@ -142,6 +142,8 @@ class Complex3D(Generic[BackendSettingsT, InterfaceT]):
         self.lig_mol = lig_mol
         self.prot_mol = prot_mol
         self.water_mol = water_mol
+        # Snapshot of the rendered view, kept on each object even when another
+        # complex's backend rendered it (see ``compare``/``add``).
         self.interface: InterfaceT | None = None
 
     @classmethod
@@ -226,11 +228,12 @@ class Complex3D(Generic[BackendSettingsT, InterfaceT]):
 
         # plot
         self._populate_view(
+            self.backend,
             display_all=display_all,
             only_interacting=only_interacting,
             remove_hydrogens=remove_hydrogens,
         )
-        self.interface = self.backend.interface
+        self._snapshot_interface()
         return self
 
     def compare(
@@ -267,23 +270,25 @@ class Complex3D(Generic[BackendSettingsT, InterfaceT]):
 
         """
         supported = ", ".join(available_backends(grid=True))
-        if not isinstance(self.backend, Complex3DGridBackend):
+        backend = self.backend
+        if not isinstance(backend, Complex3DGridBackend):
             raise TypeError(
                 "The backend for this complex does not support grid plots, please use "
                 f"a compatible backend instead: {supported}.",
             )
-        if not all(isinstance(other.backend, type(self.backend)) for other in others):
+        if not all(isinstance(other.backend, type(backend)) for other in others):
             raise TypeError("The backend for all complexes must be the same")
 
+        complexes = cast(tuple[Complex3D, ...], (self, *others))
         # configure view parameters
-        self.backend.grid_setup()
+        backend.grid_setup()
         interactions = [
             {
                 (resid[1], i)
                 for resid, interactions in c.ifp.items()
                 for i in interactions
             }
-            for c in cast(tuple[Complex3D, ...], (self, *others))
+            for c in complexes
         ]
         # get residues with interactions specific to each complex
         unique = [
@@ -295,53 +300,32 @@ class Complex3D(Generic[BackendSettingsT, InterfaceT]):
             {i[0]: color for i in u} if (color := settings.grid_color_unique) else {}
             for u, settings in zip(
                 unique,
-                (self.backend.settings, *[o.backend.settings for o in others]),
+                (c.backend.settings for c in complexes),
                 strict=True,
             )
         ]
 
-        # first plot
-        self.backend.grid_prepare(0)
-        settings1 = self.backend.settings
-        with settings1.overrides(
-            color_overrides=settings1.color_overrides | highlights[0]
+        # render every complex through the same backend, swapping in the
+        # settings of the complex being rendered
+        for index, (complex_, highlight) in enumerate(
+            zip(complexes, highlights, strict=True)
         ):
-            self._populate_view(
-                display_all=display_all,
-                only_interacting=only_interacting,
-                remove_hydrogens=remove_hydrogens,
-            )
-
-        for i, (other, highlight) in enumerate(
-            zip(others, highlights[1:], strict=True), start=1
-        ):
-            if not isinstance(other.backend, Complex3DGridBackend):
-                raise TypeError(
-                    "The backend for these complexes does not support grid plots, "
-                    f"please use one of these compatible backends instead: {supported}",
-                )
-
-            # copy current plot state to other
-            settings2 = other.backend.settings
-            backend = other.backend = self.backend
-            backend.settings = settings2
-
-            with settings2.overrides(
-                color_overrides=settings2.color_overrides | highlight,
-                n_rows=settings1.n_rows,
-                n_columns=settings1.n_columns,
+            settings = complex_.backend.settings
+            with (
+                backend.using(settings),
+                settings.overrides(
+                    color_overrides=settings.color_overrides | highlight,
+                ),
             ):
-                backend.grid_prepare(i)
-                other._populate_view(
+                backend.grid_prepare(index)
+                complex_._populate_view(
+                    backend,
                     display_all=display_all,
                     only_interacting=only_interacting,
                     remove_hydrogens=remove_hydrogens,
                 )
 
-            # restore
-            other.backend = get_3d_plot_backend(settings2)
-        backend.settings = settings1
-        self.interface = backend.interface
+        self._snapshot_interface(*others)
         return self
 
     def add(
@@ -372,10 +356,8 @@ class Complex3D(Generic[BackendSettingsT, InterfaceT]):
         .. versionadded:: 2.1.0
 
         """
-        saved_settings = self.backend.settings
-        # copy current plot state to other
-        other_settings = other.backend.settings
-        backend = other.backend = self.backend
+        if not isinstance(other.backend, type(self.backend)):
+            raise TypeError("The backend for all complexes must be the same")
 
         if not self.interface:
             self.display(
@@ -384,32 +366,27 @@ class Complex3D(Generic[BackendSettingsT, InterfaceT]):
                 remove_hydrogens=remove_hydrogens,
             )
 
-        # keep user-defined settings for other temporarily
-        backend.settings = other_settings
+        # append to the current plot using the settings of the added complex
+        with self.backend.using(other.backend.settings):
+            self.backend.prepare(preserve_model_count=True)
+            other._populate_view(
+                self.backend,
+                display_all=display_all,
+                only_interacting=only_interacting,
+                remove_hydrogens=remove_hydrogens,
+            )
 
-        # prepare and plot
-        model_id_start = backend._model_count
-        backend.prepare()
-        backend._model_count = model_id_start
-        other._populate_view(
-            display_all=display_all,
-            only_interacting=only_interacting,
-            remove_hydrogens=remove_hydrogens,
-        )
-
-        self.interface = other.interface = backend.interface
-        # restore
-        backend.settings = saved_settings
-        other.backend = get_3d_plot_backend(other_settings)
+        self._snapshot_interface(other)
         return self
 
     def _populate_view(
         self,
+        backend: Complex3DBackend[Any, Any, Any, Any],
+        *,
         display_all: bool = False,
         only_interacting: bool = True,
         remove_hydrogens: "bool | Component" = True,
     ) -> None:
-        backend = self.backend
         settings = backend.settings
         # load molecules
         backend.load_molecule(
@@ -423,7 +400,7 @@ class Complex3D(Generic[BackendSettingsT, InterfaceT]):
         if self.water_mol:
             backend.load_molecule(self.water_mol, "water", settings.residues_style)
 
-        self._interacting_atoms: defaultdict["Component", set[int]] = defaultdict(set)
+        interacting_atoms: dict[Component, set[int]] = defaultdict(set)
         # show all interacting residues
         for (lresid, presid), interactions in self.ifp.items():
             lres = self.lig_mol[lresid]
@@ -440,15 +417,15 @@ class Complex3D(Generic[BackendSettingsT, InterfaceT]):
                 # distance
                 for metadata in metadata_iterator(metadata_tuple, display_all):
                     # record indices of atoms interacting
-                    self._interacting_atoms["ligand"].update(
+                    interacting_atoms["ligand"].update(
                         metadata["parent_indices"]["ligand"]
                     )
-                    self._interacting_atoms["protein"].update(
+                    interacting_atoms["protein"].update(
                         metadata["parent_indices"]["protein"]
                     )
                     if interaction in settings.bridged_interactions and self.water_mol:
                         for wresid in metadata["water_residues"]:
-                            self._interacting_atoms["water"].update(
+                            interacting_atoms["water"].update(
                                 metadata["parent_indices"][
                                     settings.bridged_interactions[interaction]
                                 ]
@@ -462,35 +439,26 @@ class Complex3D(Generic[BackendSettingsT, InterfaceT]):
                         distances = [d for d in metadata if d.startswith("distance_")]
                         for distlabel in distances:
                             _, src, dest = distlabel.split("_")
-                            if src == "ligand":
-                                atoms1 = metadata["parent_indices"]["ligand"][
-                                    settings.ligand_displayed_atoms.get(interaction, 0)
-                                ]
-                                res1 = lresid
-                            else:
-                                # water-water or water-protein
-                                atoms1 = metadata["parent_indices"][
-                                    settings.bridged_interactions[interaction]
-                                ][settings.protein_displayed_atoms.get(interaction, 0)]
-                                res1 = ResidueId.from_string(src)
-                            if dest == "protein":
-                                atoms2 = metadata["parent_indices"]["protein"][
-                                    settings.protein_displayed_atoms.get(interaction, 0)
-                                ]
-                                res2 = presid
-                            else:
-                                atoms2 = metadata["parent_indices"][
-                                    settings.bridged_interactions[interaction]
-                                ][settings.protein_displayed_atoms.get(interaction, 0)]
-                                res2 = ResidueId.from_string(dest)
-
+                            src_component, res1, atoms1 = self._bridge_endpoint(
+                                metadata,
+                                src,
+                                interaction,
+                                ligand_resid=lresid,
+                                protein_resid=presid,
+                                settings=settings,
+                            )
+                            dest_component, res2, atoms2 = self._bridge_endpoint(
+                                metadata,
+                                dest,
+                                interaction,
+                                ligand_resid=lresid,
+                                protein_resid=presid,
+                                settings=settings,
+                            )
                             backend.add_interaction(
                                 interaction,
                                 distance=metadata[distlabel],
-                                components=(
-                                    "water" if src != "ligand" else "ligand",
-                                    "water" if dest != "protein" else "protein",
-                                ),
+                                components=(src_component, dest_component),
                                 residues=(res1, res2),
                                 atoms=(atoms1, atoms2),
                             )
@@ -523,27 +491,68 @@ class Complex3D(Generic[BackendSettingsT, InterfaceT]):
 
         # show "protein" residues that are close to the "ligand"
         if not only_interacting:
-            self._show_unpaired_residues(self.prot_mol, "protein")
+            self._show_unpaired_residues(backend, self.prot_mol, "protein")
             if self.water_mol:
-                self._show_unpaired_residues(self.water_mol, "water")
+                self._show_unpaired_residues(backend, self.water_mol, "water")
 
         # hide non-polar hydrogens (except if they are involved in an interaction)
         if remove_hydrogens:
-            self._hide_hydrogens(remove_hydrogens)
+            self._hide_hydrogens(backend, remove_hydrogens, interacting_atoms)
 
         backend.finalize()
 
-    def _show_unpaired_residues(self, mol: "Molecule", component: "Component") -> None:
+    @staticmethod
+    def _bridge_endpoint(
+        metadata: "InteractionMetadata",
+        label: str,
+        interaction: str,
+        *,
+        ligand_resid: ResidueId,
+        protein_resid: ResidueId,
+        settings: Complex3DBaseBackendSettings,
+    ) -> tuple["Component", ResidueId, int]:
+        """Resolve one end of a water bridge to its component, residue and atom."""
+        if label == "ligand":
+            return (
+                "ligand",
+                ligand_resid,
+                metadata["parent_indices"]["ligand"][
+                    settings.ligand_displayed_atoms.get(interaction, 0)
+                ],
+            )
+        if label == "protein":
+            return (
+                "protein",
+                protein_resid,
+                metadata["parent_indices"]["protein"][
+                    settings.protein_displayed_atoms.get(interaction, 0)
+                ],
+            )
+        return (
+            "water",
+            ResidueId.from_string(label),
+            metadata["parent_indices"][settings.bridged_interactions[interaction]][
+                settings.protein_displayed_atoms.get(interaction, 0)
+            ],
+        )
+
+    def _show_unpaired_residues(
+        self,
+        backend: Complex3DBackend[Any, Any, Any, Any],
+        mol: "Molecule",
+        component: "Component",
+    ) -> None:
         pocket_residues = get_residues_near_ligand(self.lig_mol, mol)
-        unpaired_residues = set(pocket_residues).difference(self.backend.residues)
+        unpaired_residues = set(pocket_residues).difference(backend.residues)
         for resid in unpaired_residues:
             res = mol[resid]
-            self.backend.show_residue(
-                res, component, self.backend.settings.residues_style
-            )
+            backend.show_residue(res, component, backend.settings.residues_style)
 
     def _hide_hydrogens(
-        self, remove_hydrogens: bool | Literal["ligand", "protein", "water"]
+        self,
+        backend: Complex3DBackend[Any, Any, Any, Any],
+        remove_hydrogens: bool | Literal["ligand", "protein", "water"],
+        interacting_atoms: dict["Component", set[int]],
     ) -> None:
         to_hide: list[tuple["Component", "Molecule"]] = []
         if remove_hydrogens in {"ligand", True}:
@@ -554,7 +563,7 @@ class Complex3D(Generic[BackendSettingsT, InterfaceT]):
             # keep all hydrogens in interacting water molecules
             interacting_waters = {
                 ResidueId.from_atom(self.water_mol.GetAtomWithIdx(i))
-                for i in self._interacting_atoms["water"]
+                for i in interacting_atoms["water"]
             }
             keep_indices: list[int] = [
                 atom.GetIdx()
@@ -562,22 +571,38 @@ class Complex3D(Generic[BackendSettingsT, InterfaceT]):
                 if atom.GetAtomicNum() == 1
                 and ResidueId.from_atom(atom) in interacting_waters
             ]
-            self.backend.hide_hydrogens("water", keep_indices)
+            backend.hide_hydrogens("water", keep_indices)
 
         for component, mol in to_hide:
             keep_indices = [
                 index
-                for index in self._interacting_atoms[component]
+                for index in interacting_atoms[component]
                 if mol.GetAtomWithIdx(index).GetAtomicNum() == 1
             ]
-            self.backend.hide_hydrogens(component, keep_indices)
+            backend.hide_hydrogens(component, keep_indices)
+
+    def _snapshot_interface(self, *others: "Complex3D") -> None:
+        """Store the rendered view on this complex and any plotted alongside it.
+
+        ``compare`` and ``add`` render other complexes through ``self.backend``,
+        so each object needs its own snapshot of the resulting view to be able
+        to display or save it.
+        """
+        interface = self.backend.interface
+        for complex_ in (self, *others):
+            complex_.interface = interface
+            # keep save_png's delegation to the backend consistent with the
+            # snapshot, even when another object's backend rendered the view
+            complex_.backend.interface = interface
 
     def save_png(self, name: str = "prolif-3d.png") -> None:
         """Saves the current state of the 3D viewer to a PNG.
 
         .. versionadded:: 2.1.0
         """
-        if self.interface is None:
+        # `_snapshot_interface` keeps the snapshot and the backend's interface
+        # in sync, including when another complex's backend rendered the view.
+        if self.interface is None or self.backend.interface is None:
             raise ValueError(
                 "View not initialized, did you call `display`/`compare` first?",
             )

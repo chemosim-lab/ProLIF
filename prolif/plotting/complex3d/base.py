@@ -259,6 +259,16 @@ class Complex3DBackend(
         """Initialize the backend with the given settings."""
         self.settings = settings
 
+    @contextmanager
+    def using(self, settings: BackendSettingsT) -> Iterator[None]:
+        """Temporarily use ``settings`` for this backend."""
+        original = self.settings
+        self.settings = settings
+        try:
+            yield
+        finally:
+            self.settings = original
+
     def setup(self) -> None:
         """Setup the backend for a new plot.
 
@@ -271,10 +281,18 @@ class Complex3DBackend(
         self.clear()
         self.prepare()
 
-    def prepare(self) -> None:
-        """Reset the per-complex state for plotting new elements."""
+    def prepare(self, *, preserve_model_count: bool = False) -> None:
+        """Reset the per-complex state for plotting new elements.
+
+        Parameters
+        ----------
+        preserve_model_count : bool = False
+            Keep the current model counter, e.g. when appending to an existing
+            plot instead of starting a new one.
+        """
         self.models = {}
-        self._model_count = 0
+        if not preserve_model_count:
+            self._model_count = 0
         self.residues = {}
         self.molecules = {}
 

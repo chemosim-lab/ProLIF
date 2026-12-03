@@ -474,6 +474,34 @@ class TestComplex3D:
         assert view.interface
         assert case.count_rendered(view) == 2 * groups0 + groups1
 
+    def test_compare_uses_grid_layout_of_first_plot(
+        self,
+        case: BackendCase,
+        count_fp_results: FpMols,
+    ) -> None:
+        fp, lig_mol, prot_mol = count_fp_results
+        groups0 = _ifp_counts(fp.ifp[0]).groups
+        groups1 = _ifp_counts(fp.ifp[1]).groups
+        # the other plots keep the default 1x2 layout: cells must still be
+        # placed in the 1x3 grid created by the first plot
+        plots = [
+            Complex3D.from_fingerprint(
+                fp,
+                lig_mol,
+                prot_mol,
+                frame=frame,
+                backend_settings=(
+                    replace(case.make_settings(), n_rows=1, n_columns=3)
+                    if index == 0
+                    else case.make_settings()
+                ),
+            )
+            for index, frame in enumerate((0, 1, 0))
+        ]
+        view = plots[0].compare(plots[1], plots[2])
+        assert view.interface
+        assert case.count_rendered(view) == 2 * groups0 + groups1
+
     def test_add(
         self,
         case: BackendCase,
@@ -625,12 +653,7 @@ class TestComplex3D:
         with pytest.raises(ValueError, match="View not initialized"):
             plot.save_png()
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="compare() rebuilds the other backend without its interface: "
-        "fixed in phase 3",
-    )
-    def test_save_png_after_compare_self_raises(
+    def test_save_png_after_compare_self(
         self,
         case: BackendCase,
         count_fp_results: FpMols,
@@ -647,12 +670,29 @@ class TestComplex3D:
         plot.compare(plot)
         plot.save_png(str(tmp_path / "compare.png"))
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="add() rebuilds the other backend without its interface: "
-        "fixed in phase 3",
-    )
-    def test_save_png_after_add_raises(
+    def test_save_png_after_compare_other(
+        self,
+        case: BackendCase,
+        plot_3d: Complex3D,
+        fp_mols: FpMols,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        fp, lig_mol, prot_mol = fp_mols
+        other = Complex3D.from_fingerprint(
+            fp,
+            lig_mol,
+            prot_mol,
+            frame=1,
+            backend_settings=case.make_settings(),
+        )
+        plot_3d.compare(other)
+        assert other.interface is plot_3d.interface
+        path = tmp_path / "other.png"
+        other.save_png(str(path))
+        case.assert_png_saved(other, path, capsys.readouterr().out)
+
+    def test_save_png_after_add(
         self,
         case: BackendCase,
         count_fp_results: FpMols,

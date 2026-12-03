@@ -103,13 +103,16 @@ class Py3DmolBackend(
         )
         super().setup()
 
-    def prepare(self) -> None:
-        super().prepare()
+    def prepare(self, *, preserve_model_count: bool = False) -> None:
+        super().prepare(preserve_model_count=preserve_model_count)
         self.position = (0, 0)
 
     def grid_setup(self) -> None:
+        # The grid layout is fixed by the first plot: later plots may have
+        # different settings while their cells are being rendered.
+        self._grid_shape = (self.settings.n_rows, self.settings.n_columns)
         self.interface = py3Dmol.view(
-            viewergrid=(self.settings.n_rows, self.settings.n_columns),
+            viewergrid=self._grid_shape,
             width=self.settings.grid_size[0],
             height=self.settings.grid_size[1],
             linked=self.settings.linked,
@@ -118,7 +121,7 @@ class Py3DmolBackend(
 
     def grid_prepare(self, index: int) -> None:
         self.prepare()
-        self.position = divmod(index, self.settings.n_columns)
+        self.position = divmod(index, self._grid_shape[1])
 
     def clear(self) -> None:
         self._cmd("removeAllModels")

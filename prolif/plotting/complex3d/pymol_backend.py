@@ -205,8 +205,8 @@ class PyMOLBackend(
         self._init_interface()
         super().setup()
 
-    def prepare(self) -> None:
-        super().prepare()
+    def prepare(self, *, preserve_model_count: bool = False) -> None:
+        super().prepare(preserve_model_count=preserve_model_count)
         self.interactions: set[str] = set()
         self.group_id = self.settings.group_id
         self.cmd("set group_auto_mode, 2")
