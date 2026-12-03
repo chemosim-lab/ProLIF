@@ -1,4 +1,4 @@
-"""Tests for Complex3D backend discovery and lookup (entry points, MRO)."""
+"""Tests for Complex3D backend discovery, lookup, and setup ordering."""
 
 import tomllib
 from dataclasses import dataclass, field
@@ -125,3 +125,20 @@ class TestAvailableBackends:
         assert set(EXPECTED_BACKENDS) <= set(available_backends(grid=True))
         for name in available_backends(grid=True):
             assert issubclass(get_backend(name).backend, Complex3DGridBackend)
+
+
+class TestPyMOLGridSetup:
+    def test_grid_settings_are_applied_after_clearing(self) -> None:
+        # reinitialize resets PyMOL settings, including grid_mode: grid settings
+        # must therefore be sent after the view has been cleared.
+        commands: list[str] = []
+        settings = PyMOLSettings(handler=commands.append)
+        backend = PyMOLBackend(settings)
+        backend.grid_setup()
+
+        reinitialize = commands.index("reinitialize")
+        assert commands.count("reinitialize") == 1
+        assert reinitialize < commands.index("set grid_mode, 1")
+        assert reinitialize < commands.index(
+            f"set grid_max, {settings.n_rows * settings.n_columns}",
+        )

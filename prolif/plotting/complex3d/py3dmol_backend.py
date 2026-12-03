@@ -12,17 +12,16 @@ except ImportError as e:
         "install it with `pip install 'prolif[py3dmol]'`",
     ) from e
 from IPython.display import display_javascript
-from rdkit import Chem
 from rdkit.Geometry import Point3D
 
 from prolif.plotting.complex3d.base import (
     Complex3DBaseGridBackendSettings,
     Complex3DGridBackend,
 )
+from prolif.utils import get_centroid
 
 if TYPE_CHECKING:
-    from prolif.molecule import Molecule
-    from prolif.residue import Residue, ResidueId
+    from prolif.residue import ResidueId
     from prolif.typeshed import Component
 
 
@@ -107,7 +106,6 @@ class Py3DmolBackend(
     def prepare(self) -> None:
         super().prepare()
         self.position = (0, 0)
-        self.mols: dict[Component, Molecule] = {}
 
     def grid_setup(self) -> None:
         self.interface = py3Dmol.view(
@@ -116,7 +114,7 @@ class Py3DmolBackend(
             height=self.settings.grid_size[1],
             linked=self.settings.linked,
         )
-        super().setup()
+        self.clear()
 
     def grid_prepare(self, index: int) -> None:
         self.prepare()
@@ -139,16 +137,15 @@ class Py3DmolBackend(
             model = self._cmd("getModel", model_id, viewer=self.position)
         return getattr(model, cmd)(*args, **kwargs)
 
-    def load_molecule(
-        self, mol: "Molecule", component: "Component", style: dict[str, dict]
+    def _load_pdb(
+        self, pdb_block: str, component: "Component", style: dict[str, dict]
     ) -> None:
-        pdb_dump = Chem.MolToPDBBlock(mol, flavor=16 | 32)
         needs_dummy = "cartoon" in style
         if needs_dummy:
             # load dummy model to show requested style (cartoon)
             self._cmd(
                 "addModel",
-                pdb_dump,
+                pdb_block,
                 "pdb",
                 {
                     "assignBonds": False,
@@ -161,7 +158,7 @@ class Py3DmolBackend(
         # load actual model with hydrogens and handling of events
         self._cmd(
             "addModel",
-            pdb_dump,
+            pdb_block,
             "pdb",
             {
                 "assignBonds": False,
@@ -179,26 +176,22 @@ class Py3DmolBackend(
         )
         self.models[component] = self._model_count
         self._model_count += 1
-        self.mols[component] = mol
 
-    def show_residue(
-        self, residue: "Residue", component: "Component", style: dict[str, dict]
+    def _override_color(self, style: dict[str, dict], color: str) -> dict[str, dict]:
+        resid_style = deepcopy(style)
+        for key in resid_style:
+            resid_style[key]["colorscheme"] = color
+        return resid_style
+
+    def _style_residue(
+        self, model_id: int, resid: "ResidueId", style: dict[str, dict]
     ) -> None:
-        super().show_residue(residue, component, style)
-        model_id = self.models[component]
-        resid = residue.resid
-        if color_override := self.settings.color_overrides.get(resid):
-            resid_style = deepcopy(style)
-            for key in resid_style:
-                resid_style[key]["colorscheme"] = color_override
-        else:
-            resid_style = style
         selection = {
             "chain": resid.chain,
             "resn": resid.name,
             "resi": resid.number,
         }
-        self._modelcmd("setStyle", selection, resid_style, True, model_id=model_id)
+        self._modelcmd("setStyle", selection, style, True, model_id=model_id)
 
     def add_interaction(
         self,
@@ -210,11 +203,12 @@ class Py3DmolBackend(
     ) -> None:
         points: list[Point3D] = []
         for component, indices in zip(components, atoms, strict=True):
-            p = (
-                self._get_ring_centroid(component, indices)
-                if isinstance(indices, tuple)
-                else self.mols[component].GetConformer().GetAtomPosition(indices)
-            )
+            mol = self.molecules[component]
+            if isinstance(indices, tuple):
+                centroid = get_centroid(mol.xyz[list(indices)])
+                p = Point3D(*centroid)
+            else:
+                p = mol.GetConformer().GetAtomPosition(indices)
             points.append(p)
         interaction_label = f"{interaction}: {distance:.2f}Å"
         self._cmd(
@@ -253,10 +247,3 @@ class Py3DmolBackend(
             """,
             raw=True,
         )
-
-    def _get_ring_centroid(
-        self, component: "Component", indices: tuple[int, ...]
-    ) -> Point3D:
-        """Get the centroid of a ring system."""
-        centroid = self.mols[component].xyz[list(indices)].mean(axis=0)
-        return Point3D(*centroid)

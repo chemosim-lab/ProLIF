@@ -11,6 +11,8 @@ Plot interactions in 3D --- :mod:`prolif.plotting.complex3d`
 
 """
 
+from __future__ import annotations
+
 from collections import defaultdict
 from typing import (
     TYPE_CHECKING,
@@ -30,10 +32,8 @@ from prolif.plotting.complex3d.base import (
     Complex3DBaseBackendSettings,
     Complex3DGridBackend,
     available_backends,
-    get_backend,
+    get_3d_plot_backend,
 )
-from prolif.plotting.complex3d.py3dmol_backend import Py3DmolBackend, Py3DmolSettings
-from prolif.plotting.complex3d.pymol_backend import PyMOLBackend, PyMOLSettings
 from prolif.plotting.utils import metadata_iterator
 from prolif.residue import ResidueId
 from prolif.utils import get_residues_near_ligand
@@ -44,19 +44,25 @@ if TYPE_CHECKING:
     from prolif.fingerprint import Fingerprint
     from prolif.ifp import IFP
     from prolif.molecule import Molecule
-    from prolif.plotting.complex3d.pymol_backend import PyMOLScreenshot
+    from prolif.plotting.complex3d.py3dmol_backend import Py3DmolSettings
+    from prolif.plotting.complex3d.pymol_backend import PyMOLScreenshot, PyMOLSettings
     from prolif.typeshed import Component
 
 BackendSettingsT = TypeVar("BackendSettingsT", bound=Complex3DBaseBackendSettings)
 InterfaceT = TypeVar("InterfaceT")
 
-Complex3DBackendSettings: TypeAlias = (
-    Literal["py3dmol", "pymol"]
-    | Py3DmolSettings
-    | PyMOLSettings
-    | str
-    | Complex3DBaseBackendSettings
-)
+if TYPE_CHECKING:
+    Complex3DBackendSettings: TypeAlias = (
+        Literal["py3dmol", "pymol"]
+        | Py3DmolSettings
+        | PyMOLSettings
+        | str
+        | Complex3DBaseBackendSettings
+    )
+else:
+    # Importing the backend modules eagerly would require their optional
+    # dependencies, so the runtime alias only knows about the base settings class.
+    Complex3DBackendSettings: TypeAlias = str | Complex3DBaseBackendSettings
 
 
 class Complex3D(Generic[BackendSettingsT, InterfaceT]):
@@ -217,7 +223,6 @@ class Complex3D(Generic[BackendSettingsT, InterfaceT]):
         """
         # setup view parameters
         self.backend.setup()
-        self.backend.prepare()
 
         # plot
         self._populate_view(
@@ -582,24 +587,3 @@ class Complex3D(Generic[BackendSettingsT, InterfaceT]):
         if self.interface and hasattr(self.interface, "_repr_html_"):
             return self.interface._repr_html_()  # type: ignore[no-any-return]
         return None
-
-
-@overload
-def get_3d_plot_backend(
-    backend: Literal["py3dmol"] | Py3DmolSettings,
-) -> Py3DmolBackend: ...
-@overload
-def get_3d_plot_backend(backend: Literal["pymol"] | PyMOLSettings) -> PyMOLBackend: ...
-@overload
-def get_3d_plot_backend(
-    backend: "str |Complex3DBaseBackendSettings",
-) -> Complex3DBackend: ...
-def get_3d_plot_backend(backend: "Complex3DBackendSettings") -> Complex3DBackend:
-    """Get the backend for making 3D plots."""
-    spec = get_backend(backend)
-    settings = (
-        backend
-        if isinstance(backend, Complex3DBaseBackendSettings)
-        else spec.settings()  # type: ignore[call-arg]
-    )
-    return spec.backend(settings)

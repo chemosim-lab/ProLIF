@@ -6,10 +6,14 @@ from typing import (
     TYPE_CHECKING,
     Any,
     Generic,
+    Literal,
     NamedTuple,
     TypeVar,
     cast,
+    overload,
 )
+
+from rdkit import Chem
 
 from prolif.plotting.utils import separated_interaction_colors
 from prolif.plugins import Registry
@@ -18,6 +22,11 @@ from prolif.typeshed import Component
 
 if TYPE_CHECKING:
     from prolif.molecule import Molecule
+    from prolif.plotting.complex3d.py3dmol_backend import (
+        Py3DmolBackend,
+        Py3DmolSettings,
+    )
+    from prolif.plotting.complex3d.pymol_backend import PyMOLBackend, PyMOLSettings
     from prolif.residue import Residue
 
 _RING_SYSTEMS = ("PiStacking", "EdgeToFace", "FaceToFace")
@@ -59,6 +68,31 @@ def get_backend(backend: "str | Complex3DBaseBackendSettings") -> Complex3DBacke
         known = ", ".join(sorted(COMPLEX3D_BACKENDS.names()))
         raise ValueError(f"{reason}. Known backends: {known}")
     return spec
+
+
+@overload
+def get_3d_plot_backend(
+    backend: "Literal['py3dmol'] | Py3DmolSettings",
+) -> "Py3DmolBackend": ...
+@overload
+def get_3d_plot_backend(
+    backend: "Literal['pymol'] | PyMOLSettings",
+) -> "PyMOLBackend": ...
+@overload
+def get_3d_plot_backend(
+    backend: "str | Complex3DBaseBackendSettings",
+) -> "Complex3DBackend": ...
+def get_3d_plot_backend(
+    backend: "str | Complex3DBaseBackendSettings",
+) -> "Complex3DBackend":
+    """Get the backend for making 3D plots."""
+    spec = get_backend(backend)
+    settings = (
+        backend
+        if isinstance(backend, Complex3DBaseBackendSettings)
+        else spec.settings()  # type: ignore[call-arg]
+    )
+    return spec.backend(settings)
 
 
 def available_backends(*, grid: bool = False) -> list[str]:
@@ -199,6 +233,7 @@ class Complex3DBackend(
     interface: InterfaceT
     models: dict[Component, ModelT]
     residues: dict["ResidueId", Component]
+    molecules: dict[Component, "Molecule"]
     _model_count: int
 
     def __init_subclass__(
@@ -225,18 +260,23 @@ class Complex3DBackend(
         self.settings = settings
 
     def setup(self) -> None:
-        """Setup the backend for a new plot."""
-        self.prepare()
+        """Setup the backend for a new plot.
+
+        The view itself is (re)created by subclasses before calling this method.
+        ``clear`` comes before ``prepare`` because clearing may reset global
+        settings along with the drawn elements (e.g. PyMOL's ``reinitialize``
+        resets ``group_auto_mode`` and ``grid_mode``), which ``prepare`` then
+        applies again.
+        """
         self.clear()
+        self.prepare()
 
     def prepare(self) -> None:
-        """
-        Prepare the backend for plotting new elements. This method must have defaults
-        for all parameters.
-        """
+        """Reset the per-complex state for plotting new elements."""
         self.models = {}
         self._model_count = 0
         self.residues = {}
+        self.molecules = {}
 
     @abstractmethod
     def clear(self) -> None:
@@ -246,20 +286,46 @@ class Complex3DBackend(
     def finalize(self) -> None:
         """Finalize the plot, e.g. zoom to the ligand."""
 
-    @abstractmethod
     def load_molecule(
         self, mol: "Molecule", component: Component, style: StyleT_contra
     ) -> None:
         """Load a molecule into the view with the given style."""
+        pdb_block = Chem.MolToPDBBlock(mol, flavor=16 | 32)
+        self.molecules[component] = mol
+        self._load_pdb(pdb_block, component, style)
+
+    @abstractmethod
+    def _load_pdb(
+        self, pdb_block: str, component: Component, style: StyleT_contra
+    ) -> None:
+        """Load a molecule from a PDB block into the view with the given style."""
 
     def show_residue(
         self,
         residue: "Residue",
         component: Component,
-        style: StyleT_contra,  # noqa: ARG002
+        style: StyleT_contra,
     ) -> None:
         """Show a residue on the plot."""
-        self.residues[residue.resid] = component
+        resid = residue.resid
+        self.residues[resid] = component
+        if color_override := self.settings.color_overrides.get(resid):
+            style = self._override_color(style, color_override)
+        self._style_residue(self.models[component], resid, style)
+
+    @abstractmethod
+    def _override_color(self, style: StyleT_contra, color: str) -> StyleT_contra:  # type: ignore[misc]
+        """Return a copy of ``style`` using ``color`` for the residue.
+
+        The style type is contravariant because backends only consume it, but
+        overriding a color still returns a style of the same type.
+        """
+
+    @abstractmethod
+    def _style_residue(
+        self, model_id: ModelT, resid: "ResidueId", style: StyleT_contra
+    ) -> None:
+        """Apply ``style`` to a single residue of a loaded model."""
 
     @abstractmethod
     def hide_hydrogens(self, component: Component, keep_indices: list[int]) -> None:
@@ -313,7 +379,11 @@ class Complex3DGridBackend(
 
     @abstractmethod
     def grid_setup(self) -> None:
-        """Setup the backend for a new grid plot."""
+        """Setup the backend for a new grid plot.
+
+        Any grid settings that ``clear`` may reset must be applied after
+        clearing the view.
+        """
 
     @abstractmethod
     def grid_prepare(self, index: int) -> None:

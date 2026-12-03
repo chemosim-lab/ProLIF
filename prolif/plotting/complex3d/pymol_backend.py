@@ -15,16 +15,13 @@ from time import monotonic, sleep
 from typing import TYPE_CHECKING, Any, Protocol, cast
 from xmlrpc.client import ServerProxy
 
-from rdkit import Chem
-
 from prolif.plotting.complex3d.base import (
     Complex3DBaseGridBackendSettings,
     Complex3DGridBackend,
 )
 
 if TYPE_CHECKING:
-    from prolif.molecule import Molecule
-    from prolif.residue import Residue, ResidueId
+    from prolif.residue import ResidueId
     from prolif.typeshed import Component
 
 
@@ -195,7 +192,7 @@ class PyMOLBackend(
     Complex3DGridBackend[PyMOLSettings, dict[str, list[str]], str, PyMOLScreenshot],
     settings=PyMOLSettings,
 ):
-    def setup(self) -> None:
+    def _init_interface(self) -> None:
         handler = self.settings.handler
         self.cmd = handler or get_rpc_server().do
         self.interface = PyMOLScreenshot(
@@ -203,6 +200,9 @@ class PyMOLBackend(
             is_interactive=handler is None,
             timeout=self.settings.screenshot_timeout,
         )
+
+    def setup(self) -> None:
+        self._init_interface()
         super().setup()
 
     def prepare(self) -> None:
@@ -212,7 +212,8 @@ class PyMOLBackend(
         self.cmd("set group_auto_mode, 2")
 
     def grid_setup(self) -> None:
-        self.setup()
+        self._init_interface()
+        self.clear()
         self.cmd("set grid_mode, 1")
         self.cmd(f"set grid_max, {self.settings.n_rows * self.settings.n_columns}")
         self._grid_slots: list[tuple[int, str]] = []
@@ -241,39 +242,34 @@ class PyMOLBackend(
         yield
         self.cmd("view rdinterface, recall")
 
-    def load_molecule(
-        self, mol: "Molecule", component: "Component", style: dict[str, list[str]]
+    def _load_pdb(
+        self, pdb_block: str, component: "Component", style: dict[str, list[str]]
     ) -> None:
-        pdb_dump = Chem.MolToPDBBlock(mol, flavor=16 | 32)
         model_id = f"{self.group_id}.{component}"
         with self._ignore_autozoom():
-            self.cmd(f"cmd.read_pdbstr({pdb_dump!r}, {model_id!r})")
+            self.cmd(f"cmd.read_pdbstr({pdb_block!r}, {model_id!r})")
         self._model_count += 1
         self.models[component] = model_id
-        self.apply_style(f"%{model_id}", style)
+        self._apply_style(f"%{model_id}", style)
 
-    def show_residue(
-        self,
-        residue: "Residue",
-        component: "Component",
-        style: dict[str, list[str]],
+    def _override_color(
+        self, style: dict[str, list[str]], color: str
+    ) -> dict[str, list[str]]:
+        resid_style = deepcopy(style)
+        for key in resid_style:
+            resid_style[key].append(color)
+        return resid_style
+
+    def _style_residue(
+        self, model_id: str, resid: "ResidueId", style: dict[str, list[str]]
     ) -> None:
-        super().show_residue(residue, component, style)
-        model_id = self.models[component]
-        resid = residue.resid
         selection = (
             f"%{model_id} and chain {resid.chain} "
             f"and resid {resid.number} and resname {resid.name}"
         )
-        if color_override := self.settings.color_overrides.get(resid):
-            resid_style = deepcopy(style)
-            for key in resid_style:
-                resid_style[key].append(color_override)
-        else:
-            resid_style = style
-        self.apply_style(selection, resid_style)
+        self._apply_style(selection, style)
 
-    def apply_style(self, selection: str, style: dict[str, list[str]]) -> None:
+    def _apply_style(self, selection: str, style: dict[str, list[str]]) -> None:
         for representation, extras in style.items():
             self.cmd(f"show {representation}, {selection}")
             if extras:
