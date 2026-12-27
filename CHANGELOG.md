@@ -10,6 +10,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The `EdgeToFace` pi-stacking interaction (and `PiStacking`, which relies on it) could
+  miss T-shaped contacts depending on which of the two residues was given as the ligand:
+  the distance to the intersection of both ring planes was measured from a single point
+  projected from the ligand ring's centroid, rather than from the point closest to each
+  centroid. The reported `intersect_distance` was affected in the same way.
+
 ### Changed
 
 ### Deprecated
