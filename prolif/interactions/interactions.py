@@ -388,8 +388,8 @@ class EdgeToFace(BasePiStacking):
     pi_ring : list
         List of SMARTS for aromatic rings
     intersect_radius : float
-        Used to check whether the intersect point between ring planes falls within
-        ``intersect_radius`` of the opposite ring's centroid.
+        Used to check whether the intersection between both ring planes falls within
+        ``intersect_radius`` of either ring's centroid.
 
 
     .. versionchanged:: 1.1.0
@@ -402,6 +402,10 @@ class EdgeToFace(BasePiStacking):
 
     .. versionchanged:: 2.2.3
         5 and 6-membered rings fused to a smaller ring are no longer excluded.
+
+    .. versionchanged:: 2.2.4
+        The detection no longer depends on which of the two residues is given as the
+        ligand.
 
     """
 

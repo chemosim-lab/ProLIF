@@ -471,8 +471,8 @@ class BasePiStacking(Interaction, is_abstract=True):
         Whether to look for the point of intersection between both rings (for T-shaped
         interaction).
     intersect_radius : float
-        If ``intersect=True``, used to check whether the intersect point falls within
-        ``intersect_radius`` of the opposite ring's centroid.
+        If ``intersect=True``, used to check whether the intersection between both ring
+        planes falls within ``intersect_radius`` of either ring's centroid.
 
 
     .. versionchanged:: 1.1.0
@@ -486,6 +486,12 @@ class BasePiStacking(Interaction, is_abstract=True):
 
     .. versionchanged:: 2.2.3
         5 and 6-membered rings fused to a smaller ring are no longer excluded.
+
+    .. versionchanged:: 2.2.4
+        The distance to the intersection between both ring planes is now measured
+        from each ring's centroid to the point of the intersection line that is
+        closest to it, making the detection independent of which residue is given
+        as the ligand.
 
     """
 
@@ -550,19 +556,26 @@ class BasePiStacking(Interaction, is_abstract=True):
                 if ncc_angle is None:
                     continue
                 if self.intersect:
-                    # look for point of intersection between both ring planes
-                    intersect = self._get_intersect_point(
+                    # look for point of intersection between both ring planes,
+                    # closest to each ring's centroid
+                    lig_intersect = self._get_intersect_point(
                         lig_normal,
                         lig_centroid,
                         res_normal,
                         res_centroid,
                     )
-                    if intersect is None:
+                    res_intersect = self._get_intersect_point(
+                        res_normal,
+                        res_centroid,
+                        lig_normal,
+                        lig_centroid,
+                    )
+                    if lig_intersect is None or res_intersect is None:
                         continue
                     # check if intersection point falls ~within plane ring
                     intersect_dist = min(
-                        lig_centroid.Distance(intersect),
-                        res_centroid.Distance(intersect),
+                        lig_centroid.Distance(lig_intersect),
+                        res_centroid.Distance(res_intersect),
                     )
                     if intersect_dist <= self.intersect_radius:
                         yield self.metadata(
