@@ -474,6 +474,9 @@ class TestInteractions:
             ([0, 4.5, -0.5], [105, 0, 0], "edgetoface", True),
             ([0, 1.5, 4.5], [105, 0, 0], "edgetoface", False),
             ([0, 1.5, -4.5], [75, 0, 0], "edgetoface", False),
+            # T-shaped, with the perpendicular ring offset along the intersection
+            # between both ring planes
+            ([0.3, 2, 4.5], [0, 90, 0], "edgetoface", True),
         ],
     )
     def test_pi_stacking(
@@ -491,10 +494,13 @@ class TestInteractions:
             return getattr(fingerprint, pistacking_type).any(r1, r2) or False
 
         assert evaluate(pi_type, r1, r2) is expected
+        # pi-stacking is symmetrical: swapping both rings gives the same result
+        assert evaluate(pi_type, r2, r1) is expected
         if expected is True:
             other = "edgetoface" if pi_type == "facetoface" else "facetoface"
             assert evaluate(other, r1, r2) is not expected
             assert evaluate("pistacking", r1, r2) is expected
+            assert evaluate("pistacking", r2, r1) is expected
 
     @staticmethod
     def create_rings(
