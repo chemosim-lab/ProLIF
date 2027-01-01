@@ -26,7 +26,7 @@ jobs:
           args: "format --diff"
 
       - name: Notebook formatting
-        uses: psf/black@87928e6d6761a4a6d22250e1fee5601b3998086e
+        uses: psf/black@d90b523343f036139c25bec90a5f3cc13945b33f
         with:
           src: "docs/notebooks/"
           jupyter: true
